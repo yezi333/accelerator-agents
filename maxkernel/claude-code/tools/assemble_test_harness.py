@@ -28,12 +28,46 @@ This script avoids both by:
 """
 
 import argparse
+import ast
 import re
 import sys
 from pathlib import Path
 
 TOOLS_DIR = Path(__file__).parent
 TEMPLATE_PATH = TOOLS_DIR / "test_harness_template.py"
+
+
+def with_device_timing(source):
+  """Replace only the framework benchmark, preserving inputs and tolerances.
+
+  Also upgrades existing assembled harnesses at dispatch time. Embed the helper
+  so standalone hardware/autotune scripts do not depend on remote import paths.
+  """
+  tree = ast.parse(source)
+  functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+               and node.name == 'benchmark']
+  if len(functions) != 1:
+    raise ValueError('Expected exactly one framework benchmark function')
+  node = functions[0]
+  helper = (TOOLS_DIR / 'device_timing.py').read_text()
+  replacement = (f'_device_timing_ns = {{}}\n'
+                 f'exec(compile({helper!r}, "device_timing.py", "exec"), _device_timing_ns)\n'
+                 'def benchmark(func, args, static_argnums, num_runs=10, num_warmups=5):\n'
+                 '  import os\n'
+                 '  if os.environ.get("MAXKERNEL_PERFORMANCE_BASELINE") == "pallaskernels":\n'
+                 '    if func is base_computation:\n'
+                 '      from pallas_baseline import load_library, validate_library\n'
+                 '      library = load_library()\n'
+                 '      validate_library(library, base_computation, args, static_argnums, ATOL, RTOL, scale_check)\n'
+                 '      func = library\n'
+                 '    print("PERFORMANCE_BASELINE: pallaskernels", flush=True)\n'
+                 '  return _device_timing_ns["benchmark_device"](\n'
+                 '      func, args, static_argnums, num_runs, num_warmups)\n')
+  lines = source.splitlines(keepends=True)
+  start = node.lineno - 1
+  if start >= 2 and lines[start - 2].strip() == '_device_timing_ns = {}':
+    start -= 2
+  return ''.join(lines[:start]) + replacement + ''.join(lines[node.end_lineno:])
 
 
 def assemble(
@@ -60,7 +94,7 @@ def assemble(
   if "def get_inputs" not in get_inputs_src:
     raise ValueError(f"{get_inputs_path} has no `get_inputs()` function.")
 
-  template_src = TEMPLATE_PATH.read_text()
+  template_src = with_device_timing(TEMPLATE_PATH.read_text())
   template_src = re.sub(
     r"^ATOL = .*$", f"ATOL = {atol!r}", template_src, count=1, flags=re.M
   )

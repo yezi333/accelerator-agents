@@ -1,8 +1,8 @@
 # Colab：五策略完整原生 ADK pipeline
 
-完整 notebook 在 [maxkernel_v6e.ipynb](maxkernel_v6e.ipynb)。它替代旧 notebook 的简化实验入口，并整合了此前分散的安装、启动、查看结果 cells。
+完整 notebook 在 [maxkernel_v6e.ipynb](maxkernel_v6e.ipynb)。它包含安装、启动和查看结果的 cells。
 
-在 Colab 选择 TPU runtime，上传 notebook，按顺序执行。已有 PallasKernels 和 Python 环境可以复用；先停止旧实验。Cell 3 会从 `yezi333/accelerator-agents` 的 `codex/adk-openai-colab` 分支快进更新代码，不再固定旧 commit。如果本地分支发生分叉或修改冲突，会停止更新并显示 Git 错误。
+在 Colab 选择 TPU runtime，上传 notebook，按顺序执行。运行前检查配置 cell 中的服务地址、模型名，以及 Cell 3 的 `AGENT_REMOTE` / `AGENT_BRANCH`。已有 PallasKernels 和 Python 环境可以复用；先停止占用 TPU 的进程。Cell 3 会从 `yezi333/accelerator-agents` 的 `codex/adk-openai-colab` 分支快进更新代码，不再固定旧 commit。如果本地分支发生分叉或修改冲突，会停止更新并显示 Git 错误。
 
 ## 配置
 

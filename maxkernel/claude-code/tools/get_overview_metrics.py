@@ -21,9 +21,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import xplane_loader  # pylint: disable=g-import-not-at-top
-from xprof.convert import (
-  raw_to_tool_data,  # pylint: disable=g-import-not-at-top
-)
+import portable_profile as raw_to_tool_data
 
 # Substrings identifying a device (accelerator) plane. Host planes are
 # everything else. Matches the naming XPlane uses: "/device:TPU:0" etc.
@@ -108,6 +106,9 @@ def get_overview_page_metrics(xplane_path: str) -> str:
       metrics["trace_duration_ms"] = 0
 
     metrics["xplane_path"] = resolved
+    exported = raw_to_tool_data.manifest(resolved)
+    if exported:
+      metrics['event_view_source'] = exported['planes_source']
 
     return json.dumps(metrics, indent=2)
 

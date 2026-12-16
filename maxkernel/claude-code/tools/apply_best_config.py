@@ -130,6 +130,8 @@ def apply_best_config(
 
   with open(results_path, "r") as f:
     results = json.load(f)
+  if results.get('best_config'):
+    results = select_best_config.select_best(results)
   best_config = results.get("best_config", {})
   if not best_config:
     # `tpu_client.py --action autotune` emits the raw per-trial shape

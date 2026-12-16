@@ -27,6 +27,13 @@ All artifacts for this task are strictly confined within `<run_dir>`:
 *   Profile summary report output: `<run_dir>/iter<N>/profile_summary.md`
 *   Profile trace artifacts: `<run_dir>/iter<N>/profile/` (automatically fetched by `tpu_client.py`)
 
+For the SkyPilot candidate-batching route, traces instead live under
+`iter<N>/hardware_evaluations/<version>/profile/`. Select the evaluation whose
+candidate and harness hashes match current `optimized.py` and `test_kernel.py`;
+read its `candidate_evaluation.json` and use that exact trace directory. Do not
+reuse an earlier version's trace. Continue writing the iteration's normal
+`profile_summary.md`, citing the request ID, candidate hash and source trace.
+
 
 --------------------------------------------------------------------------------
 
@@ -135,6 +142,7 @@ You have these tools to help you:
 - Use `get_overview_metrics` tool to retrieve high-level metrics (e.g., duty cycle, average step time).
 - Use `create_chart_from_xplane` tool to visualize distributions.
 - Provide actionable recommendations for performance improvement based on the analysis (e.g., block size changes, memory layout optimization, loop pipelining).
+- For every recommended VMEM cap, identify its source and scope: physical capacity, effective compiler configuration, explicit user constraint, or a provisional strategy budget. Label conservative margins without measured thresholds as heuristics, and state when they should be revisited. Do not pass them to the next iteration as unconditional requirements. Report allocated bytes separately from analytical estimates; allocation growth alone is not evidence of spilling or lower performance. Recommend a controlled larger-memory experiment when it can improve reuse or execution efficiency within the verified limits.
 
 At the very end of your response and report file, you MUST include a section formatted EXACTLY
 as follows: DECISION: NEEDS_IMPROVEMENT = [True/False]

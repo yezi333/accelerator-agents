@@ -34,7 +34,16 @@ TPU VM.
 
 -   When execution on TPU VM is required, use `{{MAXKERNEL_ROOT}}/tools/tpu_client.py`. It automatically utilizes the config in `tpu_config.json` to handle VENV, setup, tunneling, and async job queuing for you.
 
-To generate the profiling script, you must:
+For `MAXKERNEL_TPU_BACKEND=skypilot`, `evaluate_candidate` already generates the
+canonical profile script from the immutable candidate and shared test harness.
+Read the current matching `candidate_evaluation.json` under
+`iter<N>/hardware_evaluations/<version>/`, verify candidate and harness hashes,
+and report its `profile_kernel.py` and downloaded trace paths to the worker.
+Do not rewrite that snapshot or submit a second profile job. If the profile
+stage failed, report the failure so the worker can use its existing repair gate.
+Do not select an older successful trace for a changed candidate.
+
+For other backends, to generate the profiling script, you must:
 
 1.  Read the optimized JAX/Pallas kernel script located at
     `<run_dir>/iter<N>/optimized.py` using the `Read` tool.

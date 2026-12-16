@@ -61,6 +61,11 @@ def inspect_result(run_dir):
   state = json.loads(path.read_text())
   iteration, limit = state.get("iteration", 0), state.get("max_iterations", 5)
   history = state.get("history", [])
+  policy_path = run_dir / 'performance_policy.json'
+  required_metric = (json.loads(policy_path.read_text()).get('metric')
+                     if policy_path.exists() else None)
+  required_baseline = (json.loads(policy_path.read_text()).get('performance_baseline')
+                       if policy_path.exists() else None)
   completed = (
     type(iteration) is int
     and type(limit) is int
@@ -79,6 +84,8 @@ def inspect_result(run_dir):
     h
     for h in history
     if h.get("compile_ok") is True
+    and (required_metric is None or h.get('timing_metric') == required_metric)
+    and (required_baseline is None or h.get('performance_baseline') == required_baseline)
     and h.get("test_ok") is True
     and type(h.get("optimized_time_ms")) in {int, float}
     and math.isfinite(h["optimized_time_ms"])

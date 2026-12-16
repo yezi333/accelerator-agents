@@ -179,18 +179,24 @@ Identify whether you are creating a **NEW plan** (Iteration 1) or performing a *
         `tpu_version`; do not assume v6e:
         - *MXU Matrix Units*: systolic arrays of 128×128 on v5e/v5p and 256×256 on v6e/v7x. Matmul contracting and output dims should be multiples of that MXU size (128 or 256) for full MXU utilization; multiples of 128 still work on v6e/v7x but can leave half of each MXU idle.
         - *Vector Lanes*: every generation uses (8 sublanes × 128 lanes) 32-bit vregs. The last dim of a block should be a multiple of 128 and the second-to-last a multiple of the dtype's sublane tiling, or padded: 8 for 32-bit, 32 for 8-bit, and for 16-bit 8 on v5e/v5p/v6e but 16 on v7x (XLA only enables the large bf16 tiling by default from v7x on).
-        - *VMEM Capacity*: two numbers matter. The **physical** VMEM per TensorCore is the hard wall; the **default scoped limit** is what Mosaic allows when the kernel does not set `pltpu.CompilerParams(vmem_limit_bytes=...)`. A plan whose working set exceeds the default scoped limit must say so and set `vmem_limit_bytes` explicitly, leaving headroom below the physical wall for Mosaic's internal scratch.
+        - *VMEM Capacity*: distinguish physical capacity per TensorCore from the effective scoped allocation limit for this run. Verify the latter against the installed compiler, flags and allocation diagnostics; the hardware table's default is a starting assumption. A plan that needs more than the effective scoped limit must identify the supported `pltpu.CompilerParams(vmem_limit_bytes=...)` and global XLA configuration changes, leaving headroom for compiler/runtime scratch below physical capacity. A user-imposed resource limit remains binding.
         - *DMA Double-Buffering*: Pallas double-buffers every pipelined `BlockSpec` operand by default, so each block costs 2× its size in VMEM.
     *   **Analytical VMEM Sizing Equation**:
         Explicitly calculate the tile memory footprint in your plan:
         $$\text{Total Tile VMEM} = 2 \times \sum_{\text{pipelined blocks}} (\text{Block Dimension Product} \times \text{sizeof}(\text{dtype})) + \sum \text{scratch} \le \text{VMEM budget}$$
         where the VMEM budget is the target's default scoped limit, or the
         `vmem_limit_bytes` the plan sets (which must stay below physical VMEM).
+    *   **Memory budget provenance and scope**:
+        - Record each limit's value, source/evidence, scope and kind: physical capacity, configured compiler limit, explicit user constraint, or a provisional strategy budget. Never promote a previous agent's conservative budget into a hardware or user requirement.
+        - Strategy budgets are revisable hypotheses. A previous plan's preferred 9 MiB / maximum 12 MiB, for example, is not a framework default or a proven performance threshold. When changing head fusion, tile sizes, residency or pipeline depth, recalculate live buffers, actual buffering multiplicity, layout padding and scratch instead of inheriting the old budget. Explain why any retained strategy budget is still relevant.
+        - Do not reject a candidate solely because it exceeds an inherited strategy budget while remaining within verified hardware/compiler/user limits. Keep the best correct control and test the larger-memory candidate when it has a concrete reuse, scheduling or MXU-utilization hypothesis. Compare correctness and the same latency metric/workload; report device latency only when actually measured.
+        - Record analytical bytes separately from compiler-reported allocated bytes. Larger scoped allocation alone proves neither register spilling nor a slowdown; require supporting compiler diagnostics, generated-code analysis or controlled measurements. More VMEM is not automatically better either.
     *   **Formulate Falsifiable Hypothesis**: State the exact mechanism (e.g. *"By tiling M=128, K=128 and keeping accumulator in VMEM across K-iterations, HBM traffic is reduced by 4.2x"*).
 
 **For REVISIONS / NEXT ITERATION Plans:**
 
 1.  **Read previous artifacts:** Use `Read` to read `<run_dir>/iter<N-1>/kernel_plan.md`, `<run_dir>/iter<N-1>/optimized.py`, `<run_dir>/iter<N-1>/autotune_summary.md` (if exists), and `<run_dir>/iter<N-1>/profile_summary.md` (if exists). If the **Decide Optimization Base** step (item 4 below) reverts to an earlier iteration `iter<k>` (`k < N-1`) instead of building on `iter<N-1>`, also `Read` `<run_dir>/iter<k>/optimized.py` and `<run_dir>/iter<k>/kernel_plan.md`.
+    Revalidate inherited memory constraints using **Memory budget provenance and scope** above before selecting or excluding strategies. Mark each provisional budget as retained with evidence, revised, or retired in the new plan; historical wording such as "hard guardrail" does not make it binding.
 2.  **Review execution results & compare target vs. actual performance:**
     - Analyze status entries in `<run_dir>/state.json` to identify what failed or what performance bottlenecks remain.
     - **Compare Expected Target vs. Actual Performance**:
@@ -228,7 +234,7 @@ Identify whether you are creating a **NEW plan** (Iteration 1) or performing a *
             2. Unexpected vector stores and loads (`vst`/`vld`) to VMEM occurring during compute blocks.
             3. Large number of `vxpose` instructions or frequent layout changes.
         *   *Interpretation*:
-            *   `vst` and `vld` occurring during compute blocks (and not during the initial prefetch/final store loops) mean registers are spilling to VMEM due to excessive live variables.
+            *   `vst` and `vld` during compute can also be deliberate VMEM state access. Correlate unexpected traffic with compiler spill diagnostics or live-range/generated-code evidence before attributing it to register spilling.
             *   `vxpose` and frequent layout changes mean Mosaic is performing expensive physical relayouts of your tensors in VMEM.
         *   *Diagnosis*: The kernel suffers from **register spills** or **physical layout re-compilation**.
         *   *Reference Guide*: Read and apply techniques from vector layout and register optimizations guide `{{MAXKERNEL_ROOT}}/reference/tpu_mxu_and_register_optimization.md` (Sections 2 & 5).

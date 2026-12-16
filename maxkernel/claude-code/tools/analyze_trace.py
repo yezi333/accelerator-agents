@@ -5,7 +5,7 @@ import argparse
 import json
 import sys
 
-from xprof.convert import raw_to_tool_data
+import portable_profile as raw_to_tool_data
 
 
 def analyze_trace(path: str):

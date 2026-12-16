@@ -1,0 +1,6 @@
+# Local OS metadata and Python tooling caches
+.DS_Store
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/

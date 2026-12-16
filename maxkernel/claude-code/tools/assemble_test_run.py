@@ -18,12 +18,13 @@ import argparse
 import re
 import sys
 from pathlib import Path
+from assemble_test_harness import with_device_timing
 
 
 def assemble(
   harness_path: str, optimized_kernel_path: str, output_path: str
 ) -> None:
-  harness_src = Path(harness_path).read_text()
+  harness_src = with_device_timing(Path(harness_path).read_text())
   if "def main" not in harness_src:
     raise ValueError(
       f"{harness_path} does not look like an assembled harness (no main())."

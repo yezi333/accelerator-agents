@@ -69,74 +69,9 @@ def scale_check(b, o):
   )
 
 
-def benchmark(func, args, static_argnums, num_runs=20, num_warmups=5):
-  """JIT-compiles `func` (with layout alignment where possible) and times it."""
-  dynamic_args = tuple(
-    arg for i, arg in enumerate(args) if i not in static_argnums
-  )
-
-  def benchmark_func(*f_args):
-    all_args = list(args)
-    dyn_idx = 0
-    for i in range(len(args)):
-      if i not in static_argnums:
-        all_args[i] = f_args[dyn_idx]
-        dyn_idx += 1
-    res = func(*all_args)
-    if isinstance(res, tuple):
-      return tuple(jax.block_until_ready(r) for r in res)
-    return jax.block_until_ready(res)
-
-  try:
-    from jax.experimental import layout as jax_layout
-
-    in_shardings = jax_layout.Format(jax_layout.Layout.AUTO)
-    out_shardings = jax_layout.Format(jax_layout.Layout.AUTO)
-    compiled_func = (
-      jax.jit(
-        benchmark_func,
-        static_argnums=static_argnums,
-        in_shardings=in_shardings,
-        out_shardings=out_shardings,
-      )
-      .lower(*args)
-      .compile()
-    )
-
-    if hasattr(compiled_func, "input_formats"):
-      arg_formats, _ = compiled_func.input_formats
-
-      @jax.jit
-      def enforce_layout(*xs):
-        return xs
-
-      enforce_layout_compiled = (
-        jax.jit(enforce_layout, out_shardings=arg_formats)
-        .lower(*dynamic_args)
-        .compile()
-      )
-      dynamic_args = enforce_layout_compiled(*dynamic_args)
-  except Exception:  # pylint: disable=broad-except
-    compiled_func = (
-      jax.jit(benchmark_func, static_argnums=static_argnums)
-      .lower(*args)
-      .compile()
-    )
-
-  res = None
-  for _ in range(num_warmups):
-    res = compiled_func(*dynamic_args)
-  if res is not None:
-    jax.block_until_ready(res)
-
-  start = time.perf_counter()
-  res = None
-  for _ in range(num_runs):
-    res = compiled_func(*dynamic_args)
-  if res is not None:
-    jax.block_until_ready(res)
-  end = time.perf_counter()
-  return (end - start) / num_runs
+def benchmark(func, args, static_argnums, num_runs=10, num_warmups=5):
+  from device_timing import benchmark_device
+  return benchmark_device(func, args, static_argnums, num_runs, num_warmups)
 
 
 def main():

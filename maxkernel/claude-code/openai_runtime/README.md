@@ -4,7 +4,9 @@
 
 ## 快速开始
 
-Colab TPU v6e：打开 [maxkernel_codex_v6e.ipynb](maxkernel_codex_v6e.ipynb)，选择 TPU runtime，按顺序执行。默认使用独立的 matmul + bias + ReLU 示例，并沿用此前实验的代理、模型和 6 分钟超时。换成自己的 kernel 时，推荐提供原格式的 job.json，明确输入、reference、容差和轮数。
+Notebook 运行前检查配置 cell 中的 `REPO_URL`、`BRANCH`、`OPENAI_BASE_URL` 和模型名；仓库与分支默认指向此 fork 的对应功能分支。
+
+Colab TPU v6e：打开 [maxkernel_codex_v6e.ipynb](maxkernel_codex_v6e.ipynb)，选择 TPU runtime，按顺序执行。默认使用独立的 matmul + bias + ReLU 示例，请求超时默认为 6 分钟；运行前配置服务地址与可用模型。换成自己的 kernel 时，推荐提供原格式的 job.json，明确输入、reference、容差和轮数。
 
 Linux TPU 服务器：在仓库根目录创建独立的 Python 3.12 环境，安装**原 Claude Code pipeline 的依赖**及新增宿主依赖。不要用 ADK 实验的 JAX 版本覆盖这套环境。
 
@@ -19,11 +21,11 @@ cd maxkernel/claude-code
 
 原 requirements 同时包含工具的检索依赖，包括 google-adk；本入口的调度本身不使用 ADK。服务器需要 `rg`（原 requirements 已包含 ripgrep）、Bash，以及本地 TPU 或按 [TPU setup](../docs/tpu-setup.md) 配置的远程 TPU。远程模式仍使用原工具约定的远端环境；`--python` 指定的是宿主工具环境。
 
-配置 API（密钥通过交互读取，不写入文件）：
+配置 API（替换服务地址与模型占位值；密钥通过交互读取，不写入文件）：
 
 ```bash
-export OPENAI_BASE_URL=https://agent.infiscale-tech.com/v1
-export MAXKERNEL_MODEL=gpt-5.6-sol
+export OPENAI_BASE_URL="https://your-responses-provider.example/v1"
+export MAXKERNEL_MODEL="your-model-id"
 export MAXKERNEL_REASONING_EFFORT=high
 export MAXKERNEL_MAX_OUTPUT_TOKENS=8000
 export MAXKERNEL_API_TIMEOUT=360
@@ -73,7 +75,7 @@ python -m openai_runtime
 | --- | --- |
 | `MAXKERNEL_MODEL` | 必填；也支持 `MODEL_NAME`，`--model` 优先 |
 | `OPENAI_API_KEY` | 实际调用必填；dry-run 不需要 |
-| `OPENAI_BASE_URL` | 默认 `https://api.openai.com/v1`；notebook 显式设为此前代理 |
+| `OPENAI_BASE_URL` | 默认 `https://api.openai.com/v1`；notebook 在配置 cell 中设置，可按服务提供方修改 |
 | `MAXKERNEL_API_TIMEOUT` | 默认 360 秒，传给 OpenAI SDK |
 | `MAXKERNEL_API_MAX_RETRIES` | 默认 2，即 SDK 最多三次请求尝试 |
 | `MAXKERNEL_REASONING_EFFORT` | 默认 `high`；空字符串时不发送 reasoning 参数 |

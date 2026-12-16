@@ -21,7 +21,53 @@ def quote(value):
 def adaptation(run_dir, python, home, role):
   gate = ROOT / "codex_cli/request_input.py"
   gate_command = shlex.join([str(python), str(gate), "--run-dir", str(run_dir)])
-  return f"""# Native Codex adapter — registered role: {role}
+  demand = ""
+  if os.environ.get("MAXKERNEL_TPU_BACKEND") == "skypilot":
+    demand = f"""Hardware execution policy for this run:
+The agent runs locally on a CPU host. All TPU compilation, correctness, timing,
+autotune and profiling MUST use tools/tpu_client.py. Its SkyPilot backend submits
+finite hardware jobs to the shared queue, downloads results, and releases the TPU.
+Do not start server/tpu_server.py, SSH tunnels, or a persistent TPU allocation.
+The requested target is TPU v6e; an unverified hardware spec is a request, not a
+measurement. The first hardware result records the actual device. --queue reads
+only this run's local ledger and MUST NOT allocate a TPU just to check health.
+Every tpu_client command inherits MAXKERNEL_LOCAL_RUN_DIR={run_dir}; use that run
+directory, including when invoking --check_job. Polling a queued job does not
+mean a hardware failure. Use --submit_only and --check_job for long queue waits.
+If submission is uncertain, report its saved request ID/name and stop for
+reconciliation; NEVER launch a replacement implicitly. Only explicit request IDs
+may be cancelled, never another run or all jobs. Agent restart must reattach to
+existing hardware requests in hardware_requests/ rather than repeat them.
+The local machine must remain awake. LLM API credentials stay local.
+Performance policy: the only ranking/autotune/final-report metric is
+timing_metric=tpu_device_module_v1, extracted from full TPU XLA module device
+events. BASE_TIME/RESULT_TIME/PERF_METRICS now carry DEVICE latency (ms).
+The performance baseline MUST be the uploaded original PallasKernels library,
+not JAX: performance_baseline=pallaskernels. BASE_TIME is original library device
+latency; SPEEDUP is library device latency / candidate device latency. Keep JAX
+only as the correctness reference. The framework binds the pinned library and
+its original tiling at hardware execution; do not substitute an incumbent agent
+kernel as the reported performance baseline. Record performance_baseline in
+every history row and require it in candidate_evaluation.json/autotune results.
+Never compare them with legacy host times. No valid device trace means no
+performance score, not a host fallback. Keep correctness and timing validity
+separate. Mark every history row with timing_metric. Read performance_policy.json
+when present. Old requests may finish; retain their diagnostics, but do not rank
+host-only measurements. Re-evaluate the prior incumbent with evaluate_candidate
+under this policy before comparing it to new device-measured candidates.
+Candidate hardware batching: for a new optimized.py version, the worker uses
+tools/tpu_client.py --action evaluate_candidate --code_file <candidate.py>.
+This combines compilation, correctness/timing and warmed profiling in one job,
+using the immutable candidate and full shared test_kernel.py inputs. Autotune
+is a separate single-job sweep; changed winning code gets another combined
+evaluation. Reuse matching results by candidate/harness hashes, never by filename
+alone. Ranking uses the post-autotune version's verified timings. Read the
+SkyPilot candidate batching section of maxkernel-worker before dispatching
+hardware. First reconcile existing requests; never cancel/replay queued work
+just to migrate. Already-submitted requests keep their original stage semantics.
+
+"""
+  return demand + f"""# Native Codex adapter — registered role: {role}
 Execute the complete original MaxKernel workflow below. Preserve every applicable
 phase, validation gate, retry budget, autotuning sweep and profile analysis.
 The user explicitly authorizes the original orchestrator -> worker -> specialist
@@ -185,6 +231,10 @@ shell_snapshot = false
 [projects.{quote(ROOT)}]
 trust_level = "trusted"
 """
+  if os.environ.get("MAXKERNEL_TPU_BACKEND") == "skypilot":
+    # SkyPilot's SDK keeps client state and downloaded logs in ~/.sky.
+    config = config.replace('[sandbox_workspace_write]\n',
+      '[sandbox_workspace_write]\nwritable_roots = [' + quote(Path.home() / '.sky') + ']\n')
   (home / "config.toml").write_text(config)
   metadata = {
     "cli_version": CLI_VERSION,

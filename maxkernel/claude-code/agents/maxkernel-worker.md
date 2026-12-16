@@ -911,6 +911,55 @@ the backward alone when the forward stays fixed, with the gradients derived by
 
 ### Phase 2: Compilation & Repair Loop
 
+**SkyPilot candidate batching (`MAXKERNEL_TPU_BACKEND=skypilot`)**:
+For this backend, use the following routing instead of the separate hardware
+commands in Phases 2, 3 and 5. Preserve their validation and repair gates.
+
+1. Reconcile any outstanding request in this run with `--check_job` first.
+   Never submit a second evaluation while an earlier request is unresolved.
+2. Submit the current candidate once:
+   ```bash
+   {{VENV_PYTHON}} {{MAXKERNEL_ROOT}}/tools/tpu_client.py \
+     --action evaluate_candidate --code_file <run_dir>/iter<n>/optimized.py \
+     --run_dir <run_dir> --timeout 600 --submit_only
+   ```
+   Poll that request with `--check_job`; queued/running is not completion.
+   One finite TPU job executes full-workload compilation, the existing shared
+   correctness/timing harness, and a warmed profile in that order. A failed
+   stage stops the rest. The tool uses `test_kernel.py` inputs, not a candidate's
+   reduced compilation-smoke inputs. No LLM call runs inside the allocation.
+3. Read the returned `candidate_evaluation.json` in
+   `iter<n>/hardware_evaluations/<version>/`. Verify `candidate_sha256` against
+   current `optimized.py` and `harness_sha256` against `test_kernel.py` before
+   using any measurement. Keep request ID and the version directory in reports.
+   Inspect per-stage exit codes: compilation failure goes to the existing
+   compilation repair loop; a correctness failure is not a compilation failure.
+   Missing stages, missing timings or missing trace are not a completed evaluation.
+4. After successful compilation, run `maxkernel-compilation-summary`. For Phase 3,
+   reuse this request's correctness output and timing; run
+   `maxkernel-summarize-test-results` without another hardware submission.
+   Keep the baseline drift check and the original correctness failure gate.
+5. Run Phase 4's existing autotune sweep as one separate job and apply the winner
+   with `apply_best_config.py`. Then invoke `evaluate_candidate` for the resulting
+   `optimized.py` before Phase 5. If source/harness are unchanged, the request is
+   reused; if changed, one new job checks and profiles that exact version.
+   A changed winner must not inherit its predecessor's correctness or trace.
+6. Phase 5's profile-generation specialist verifies the evaluator's canonical
+   script and trace; the profile summarizer analyzes that exact version's trace.
+   Do not submit a separate normal profile job. A failed profile may use the
+   existing profile repair path after verifying the same candidate passed
+   correctness; keep evidence tied to its hash. Do not repeat failed requests
+   merely by changing their label or timeout.
+7. Only a fully evaluated final version is eligible for best-so-far ranking.
+   In Phase 6, use the matching **post-autotune** evaluation's `timing` values,
+   not the earlier Phase 3 values. If that version fails, retain the existing
+   best candidate, record the failed stage, and do not advance as successful.
+   A compilation/test/profile request from before this routing change must be
+   consumed as-is; do not cancel or replay it to migrate modes. Once terminal,
+   the next new candidate evaluation uses the combined route.
+
+For other TPU backends, use the original separate-stage commands below.
+
 1.  Initialize compilation attempt loop (up to 6 attempts):
     -   Compile `<run_dir>/iter<n>/optimized.py` via `tpu_client.py`:
         `{{VENV_PYTHON}} {{MAXKERNEL_ROOT}}/tools/tpu_client.py --action compilation_test --code_file <run_dir>/iter<n>/optimized.py`
@@ -1025,8 +1074,19 @@ the backward alone when the forward stays fixed, with the gradients derived by
     }
     ```
 
+    -   Performance policy: `timing_metric` MUST be `tpu_device_module_v1`.
+        `performance_baseline` MUST be `pallaskernels`. BASE_TIME measures the
+        pinned original library, SPEEDUP = library device time / agent device
+        time. JAX remains a correctness reference, not a performance baseline.
+        Record that field in every measured history row. The framework measures
+        complete TPU XLA module device durations; host timings are diagnostics
+        only. Do not rank a legacy row without this metric, and do not compare
+        host and device milliseconds. Re-evaluate an incumbent under the new
+        metric before using it as a best-so-far timing. Missing/ambiguous device
+        trace evidence means null performance fields, never a host fallback.
     -   `base_time_ms`, `optimized_time_ms` and `speedup` are the floats you
-        captured from Phase 3 STDOUT. If the iteration failed correctness, write
+        captured from Phase 3 STDOUT, or the matching post-autotune candidate
+        evaluation for the SkyPilot batching route above. If the iteration failed correctness, write
         `null` for all three and `"test_ok": false`.
     -   `base_choice` is `"base"` or `"iter<k>"`, naming the source this
         iteration was built from. Read it from the `Optimization Base Choice:`
@@ -1035,10 +1095,19 @@ the backward alone when the forward stays fixed, with the gradients derived by
         `"unknown"` — do not guess.
     -   Include all four path keys even for phases that were skipped; set a
         path to `null` when the file does not exist on disk.
+    -   For SkyPilot candidate batching, also record `candidate_sha256`,
+        `evaluation_request_id` and `evaluation_passed`. Set all three timing
+        fields to `null` if the final version's evaluation is incomplete or
+        failed; retain individual stage statuses and raw results for diagnosis.
 
 4.  **Update the best-so-far by explicit numerical comparison.** Evaluate these
     in order and apply the first that matches:
 
+    -   **If `timing_metric != "tpu_device_module_v1"`** -> do not rank this row.
+    -   **If `performance_baseline != "pallaskernels"`** -> do not publish its
+        speedup or rank it as a completed library comparison.
+    -   **SkyPilot batching only: if `evaluation_passed != true`** -> leave all
+        best-so-far fields unchanged, even if compilation/correctness passed.
     -   **If `compile_ok != true` OR `test_ok != true` OR `optimized_time_ms` is
         `null`** -> leave `best_optimized_time`, `best_speedup` and
         `best_code_path` completely unchanged. A kernel that fails correctness

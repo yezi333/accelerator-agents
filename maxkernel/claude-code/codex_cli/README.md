@@ -1,10 +1,16 @@
 # 用 Codex CLI 执行原 MaxKernel pipeline
 
+Mac 本地 agent 配合远端按需 TPU 的使用方式见 [本地 agent + 按需 TPU](../deploy/skypilot/ON_DEMAND.md)。
+
 这个入口让 **Codex CLI 本身**负责模型调用、原生子 agent、文件操作、Shell 执行和上下文管理。原 orchestrator、worker、全部 22 个 subagent prompts、guides、知识库及 Python/TPU 工具继续使用。优化阶段不缩减：输入处理与 reference 验证 → plan → implement → compile/fix → correctness/timing → autotune → profile → 更新 state。
 
 `codex_cli` 的 Python 代码只准备配置、启动 `codex exec`、记录日志、处理人工暂停及检查产物；不会调用 OpenAI SDK，也不会运行 `openai_runtime` 的模型/工具循环。它复用其中的纯 Python prompt 渲染辅助函数、job 校验与产物检查。
 
 ## Colab 与服务器入口
+
+Notebook 运行前检查配置 cell 中的 `REPO_URL`、`BRANCH`、`OPENAI_BASE_URL` 和模型名；仓库与分支默认指向此 fork 的对应功能分支。
+
+团队共享 TPU 平台：使用 [SkyPilot 提交入口](../deploy/skypilot/README.md)，从本地 Mac Terminal 上传当前源码并运行单轮 smoke 或五轮实验。
 
 Colab：打开 [maxkernel_codex_cli_v6e.ipynb](maxkernel_codex_cli_v6e.ipynb)，选择 TPU runtime，顺序执行。默认是原 BF16 512×512 matmul + bias + ReLU 示例，原流程 5 轮；没有 ADK 的多策略 parallel search。源码示例与前一个宿主共用，便于比较。
 
@@ -21,11 +27,11 @@ cd maxkernel/claude-code
 
 当前固定版本为 `0.171.0-alpha.13`，来自实际验证的 CLI；升级版本前需重跑原生角色与工具集成测试。启动器会检查版本及全部角色是否注册。这里不需要安装 `openai_runtime/requirements.txt`。
 
-配置沿用此前代理与模型。以下密钥输入命令用于 Bash：
+配置支持流式 Responses 与工具协议的服务地址及可用模型。以下命令用于 Bash，请替换服务地址和模型占位值；默认配置见下表：
 
 ```bash
-export OPENAI_BASE_URL=https://agent.infiscale-tech.com/v1
-export MAXKERNEL_MODEL=gpt-5.6-sol
+export OPENAI_BASE_URL="https://your-responses-provider.example/v1"
+export MAXKERNEL_MODEL="your-model-id"
 export MAXKERNEL_REASONING_EFFORT=high
 export MAXKERNEL_API_TIMEOUT=360
 export MAXKERNEL_API_MAX_RETRIES=2

@@ -139,6 +139,9 @@ def check_health(port=8000, timeout=5):
       if response.status != 200:
         return False
       data = json.loads(response.read().decode())
+      run_id = os.environ.get("MAXKERNEL_PLATFORM_RUN_ID")
+      if run_id and data.get("platform_run_id") != run_id:
+        return False
       return data.get("status") == "healthy"
   except Exception:  # pylint: disable=broad-exception-caught
     return False
@@ -245,6 +248,10 @@ def start_server_for_tpu(config, mode=None):
   port = config.get("local_port", 8000)
   if check_health(port=port, timeout=5):
     return True
+
+  if os.environ.get("MAXKERNEL_PLATFORM_RUN_ID"):
+    logging.error("The platform wrapper's TPU server is unavailable; refusing lazy start.")
+    return False
 
   for _ in range(2):
     time.sleep(2)
@@ -1025,6 +1032,7 @@ def main():
       "performance_test",
       "profile",
       "autotune",
+      "evaluate_candidate",
     ],
     help="Endpoint to call on server.",
   )
@@ -1081,6 +1089,18 @@ def main():
     ),
   )
   args = parser.parse_args()
+
+  if os.environ.get("MAXKERNEL_TPU_BACKEND") == "skypilot":
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "deploy", "skypilot"))
+    from on_demand import client
+    try:
+      sys.exit(client(args))
+    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
+      logging.error("On-demand TPU request failed: %s", exc)
+      sys.exit(1)
+
+  if args.action == "evaluate_candidate":
+    parser.error("evaluate_candidate requires MAXKERNEL_TPU_BACKEND=skypilot")
 
   if args.add_tpu:
     tpu_input = args.add_tpu

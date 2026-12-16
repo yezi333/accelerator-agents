@@ -28,6 +28,7 @@ wrong answer is never eligible, no matter how fast it was.
 
 import argparse
 import json
+import math
 import re
 import sys
 
@@ -50,20 +51,31 @@ def _trial_metrics(trial: dict):
     return None, False, "no CORRECTNESS line"
   if correct_m.group(1) != "True":
     return None, False, "incorrect result"
+  if not re.search(r'^TIMING_METRIC: tpu_device_module_v1\s*$', output, re.M):
+    return None, True, 'missing TPU device metric (legacy host timing is not rankable)'
+  if not re.search(r'^PERFORMANCE_BASELINE: pallaskernels\s*$', output, re.M):
+    return None, True, 'missing original PallasKernels performance baseline'
 
   perf_m = _PERF_RE.search(output)
   if not perf_m:
     return None, True, "no PERF_METRICS line"
   try:
-    return float(perf_m.group(1)), True, ""
+    value = float(perf_m.group(1))
+    if not math.isfinite(value) or value <= 0:
+      return None, True, 'device latency must be positive and finite'
+    return value, True, ""
   except ValueError:
     return None, True, f"unparsable PERF_METRICS {perf_m.group(1)!r}"
 
 
 def select_best(results: dict) -> dict:
   """Ranks an autotune sweep and returns the documented result shape."""
-  if "best_config" in results and results["best_config"]:
+  if "best_config" in results and results["best_config"] and not results.get('all_results'):
     # Already reduced -- pass through untouched so this step is idempotent.
+    if results.get('timing_metric') != 'tpu_device_module_v1':
+      raise ValueError('Legacy autotune winner requires device-time remeasurement')
+    if results.get('performance_baseline') != 'pallaskernels':
+      raise ValueError('Autotune winner requires original PallasKernels baseline')
     return results
 
   trials = results.get("all_results")
@@ -92,6 +104,8 @@ def select_best(results: dict) -> dict:
     )
 
   return {
+    "timing_metric": "tpu_device_module_v1",
+    "performance_baseline": "pallaskernels",
     "best_config": ranked[0]["cfg"],
     "best_time_ms": ranked[0]["time_ms"],
     "ranked_results": ranked,

@@ -74,6 +74,14 @@ You must read and follow the optimization plan from this file:
 
 Use the `Read` tool to read this plan file. It contains the detailed strategy, tiling configuration, and implementation details you must follow.
 
+Use the current plan's memory budget and its provenance. Do not reintroduce an
+older strategy budget from source comments or prior reports after the planner
+has revised it. If implementation requires revising the current budget, report
+the new live-buffer estimate to the worker/planner before proceeding; do not
+silently change compiler limits or serialize heads merely to satisfy an
+unsupported historical cap. Preserve verified hardware/compiler limits and
+explicit user constraints.
+
 ### Source Kernel
 
 Two files matter here, and you must read both.

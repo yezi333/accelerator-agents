@@ -1,0 +1,12 @@
+jax==0.11.0
+jaxlib==0.11.0
+libtpu==0.0.47
+numpy
+ml_dtypes
+fastapi
+pydantic
+uvicorn
+xprof
+protobuf
+cloudpickle
+PyYAML>=6.0.3

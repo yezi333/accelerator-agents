@@ -21,9 +21,7 @@ from typing import Optional
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import xplane_loader  # pylint: disable=g-import-not-at-top
-from xprof.convert import (
-  raw_to_tool_data,  # pylint: disable=g-import-not-at-top
-)
+import portable_profile as raw_to_tool_data
 
 _HLO_PROTO_SUFFIX = ".hlo_proto.pb"
 
@@ -35,6 +33,9 @@ def list_hlo_modules(xplane_path: str) -> list[str]:
   side effect; that is what makes the modules addressable by name below.
   """
   resolved = xplane_loader.resolve_xplane_path(xplane_path)
+  exported = raw_to_tool_data.hlo_modules(resolved)
+  if exported is not None:
+    return exported
   raw_to_tool_data.xspace_to_tool_names([resolved])
   trace_dir = pathlib.Path(resolved).parent
   return sorted(

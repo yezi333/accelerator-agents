@@ -45,7 +45,7 @@ import gzip
 import pathlib
 import sqlite3
 
-from xprof import profile_data
+import portable_profile
 
 SCHEMA = """
 CREATE TABLE planes (id INTEGER, name TEXT);
@@ -61,6 +61,7 @@ CREATE TABLE events (
 
 def _profile_data_for(path: str):
   """Returns a ProfileData for `path`, transparently handling gzip."""
+  from xprof import profile_data
   if path.endswith(".gz"):
     with gzip.open(path, "rb") as f:
       return profile_data.ProfileData.from_serialized_xspace(f.read())
@@ -90,7 +91,9 @@ def resolve_xplane_path(path: str) -> str:
 
 def iter_planes(path: str):
   """Yields every XPlane in the trace at `path`."""
-  yield from _profile_data_for(resolve_xplane_path(path)).planes
+  resolved = resolve_xplane_path(path)
+  exported = portable_profile.planes(resolved)
+  yield from exported if exported is not None else _profile_data_for(resolved).planes
 
 
 def load_into_sqlite(path: str) -> sqlite3.Connection:

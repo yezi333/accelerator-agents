@@ -40,6 +40,9 @@ MAX_FINISHED_RETENTION_TIME = (
   3600  # keep finished jobs for 1 hr before memory pruning
 )
 
+# Managed jobs share a long-lived machine. Never clean another job's files.
+PLATFORM_RUN_ID = os.environ.get("MAXKERNEL_PLATFORM_RUN_ID")
+
 
 class CodeRequest(pydantic.BaseModel):
   """Request body for running single TPU code snippet."""
@@ -84,7 +87,7 @@ def _collect_trace_artifacts(temp_dir: str) -> Optional[str]:
           trace_files.append(os.path.join(root, f))
 
     tmp_dirs_to_clean = []
-    if not trace_files:
+    if not trace_files and not PLATFORM_RUN_ID:
       for entry in os.listdir("/tmp"):
         entry_path = os.path.join("/tmp", entry)
         if os.path.isdir(entry_path) and (
@@ -355,6 +358,13 @@ def _handle_execution_result(output: str, error: Optional[str], exit_code: int):
         " conflict. DO NOT attempt to kill the process yourself."
       )
       exit_code = 409
+    elif PLATFORM_RUN_ID:
+      error = (
+        "TPU lock conflict in a shared platform job. No global lockfiles were "
+        "removed; ask the platform administrator to check the stale owner.\n"
+        + (error or "")
+      )
+      exit_code = 409
     else:
       logging.warning(
         "Detected STALE TPU lock by dead/zombie PID %d. Cleaning up"
@@ -562,6 +572,8 @@ async def _execute_autotune_internal(
             "error": error,
           }
         )
+        if exit_code == 0 and 'TIMING_METRIC: tpu_device_module_v1' not in output:
+          all_results[-1].update(exit_code=1, error='Missing required TPU device timing metric')
       except asyncio.TimeoutError:
         if pgid is not None:
           try:
@@ -582,7 +594,10 @@ async def _execute_autotune_internal(
       await asyncio.sleep(0.5)
 
     return CodeResponse(
-      output=json.dumps({"all_results": all_results}), exit_code=0
+      output=json.dumps({"all_results": all_results}),
+      exit_code=0 if any(t.get('exit_code') == 0 and 'CORRECTNESS: True' in t.get('output', '')
+                         for t in all_results) else 1,
+      trace_tar_b64=_collect_trace_artifacts(temp_dir),
     )
   finally:
     if job:
@@ -761,20 +776,33 @@ background_tasks: set[asyncio.Task[Any]] = set()
 async def lifespan(app_instance: fastapi.FastAPI):
   """Lifecycle context manager replacing deprecated on_event handlers."""
   del app_instance
-  logging.info(
-    "Cleaning up orphan execution processes and stale lockfiles on startup..."
-  )
-  subprocess.call("pkill -9 -f run_cod[e].py || true", shell=True)
-  subprocess.call(
-    "sudo rm -f /tmp/libtpu_lockfile /tmp/tpu_logs/*lock*", shell=True
-  )
+  if not PLATFORM_RUN_ID:
+    logging.info(
+      "Cleaning up orphan execution processes and stale lockfiles on startup..."
+    )
+    subprocess.call("pkill -9 -f run_cod[e].py || true", shell=True)
+    subprocess.call(
+      "sudo rm -f /tmp/libtpu_lockfile /tmp/tpu_logs/*lock*", shell=True
+    )
   queue_task = asyncio.create_task(_process_job_queue())
   cleanup_task = asyncio.create_task(_cleanup_stale_jobs())
   background_tasks.add(queue_task)
   background_tasks.add(cleanup_task)
   queue_task.add_done_callback(background_tasks.discard)
   cleanup_task.add_done_callback(background_tasks.discard)
-  yield
+  try:
+    yield
+  finally:
+    if PLATFORM_RUN_ID:
+      # Requests use their own process groups; stopping uvicorn alone is not enough.
+      for job in jobs.values():
+        if job.status in (JobStatus.QUEUED, JobStatus.RUNNING):
+          job.status = JobStatus.CANCELLED
+          job.kill_process()
+          job.done_event.set()
+      queue_task.cancel()
+      cleanup_task.cancel()
+      await asyncio.gather(queue_task, cleanup_task, return_exceptions=True)
 
 
 app = fastapi.FastAPI(title="MaxKernel TPU Execution Server", lifespan=lifespan)
@@ -783,7 +811,10 @@ app = fastapi.FastAPI(title="MaxKernel TPU Execution Server", lifespan=lifespan)
 @app.get("/health")
 async def health_check():
   """Returns current health status of the server."""
-  return {"status": "healthy", "service": "maxkernel-tpu-server"}
+  result = {"status": "healthy", "service": "maxkernel-tpu-server"}
+  if PLATFORM_RUN_ID:
+    result["platform_run_id"] = PLATFORM_RUN_ID
+  return result
 
 
 @app.post("/submit", response_model=JobResponse)
@@ -981,4 +1012,4 @@ async def autotune(request: AutotuneRequest):
 
 
 if __name__ == "__main__":
-  uvicorn.run(app, host="0.0.0.0", port=8000)
+  uvicorn.run(app, host="127.0.0.1" if PLATFORM_RUN_ID else "0.0.0.0", port=8000)

@@ -1,0 +1,13 @@
+# CPU host only; no libtpu or Linux-only Torch/XLA.
+jax==0.11.0
+jaxlib==0.11.0
+numpy
+ml_dtypes
+# Profile sidecars are exported on Linux and analyzed locally without xprof C++.
+protobuf
+pandas
+tabulate
+matplotlib
+docstring-parser
+cloudpickle
+PyYAML>=6.0.3
