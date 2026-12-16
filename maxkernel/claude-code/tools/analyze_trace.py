@@ -1,95 +1,110 @@
-#!/usr/bin/env python3
-"""Analyzes .xplane.pb trace for DMA/SyncWait ratio vs compute ratio."""
+"""Describe visible SyncWait and scope intervals inside complete TPU calls."""
 
 import argparse
+import hashlib
 import json
+import math
+import re
+from pathlib import Path
 import sys
 
-import portable_profile as raw_to_tool_data
+import portable_profile
 
 
-def analyze_trace(path: str):
-  """Computes DMA/sync-wait ratio vs compute ratio from xplane.pb trace."""
+def union_length(intervals):
+  total = 0
+  end = -math.inf
+  for left, right in sorted(intervals):
+    total += max(0, right - max(left, end))
+    end = max(end, right)
+  return total
+
+
+def interval(event):
+  # Compare all tracks in the trace-viewer clock domain (microseconds).
+  left, duration = event['ts'], event['dur']
+  if not math.isfinite(left) or not math.isfinite(duration) or duration <= 0:
+    raise ValueError('Invalid complete-event interval')
+  return left, left + duration
+
+
+def diagnose(trace, expected_calls=None, counter_pattern=None):
+  events = trace['traceEvents']
+  metadata = [e for e in events if e.get('ph') == 'M']
+  devices = {e['pid'] for e in metadata if e.get('name') == 'process_name'
+             and e['args']['name'].startswith('/device:TPU:')}
+  if len(devices) != 1:
+    raise ValueError('Select a capture from one TPU device')
+  tracks = {e['tid']: e['args']['name'] for e in metadata
+            if e['pid'] in devices and e.get('name') == 'thread_name'}
+  module_tracks = [tid for tid, name in tracks.items() if name == 'XLA Modules']
+  if len(module_tracks) != 1:
+    raise ValueError('Ambiguous XLA Modules track')
+  device_events = [e for e in events if e.get('pid') in devices]
+  if any(e.get('tid') in module_tracks and e.get('ph') in ('B', 'E')
+         for e in device_events):
+    raise ValueError('Incomplete or unsupported module boundaries')
+  modules = sorted((interval(e), e['name']) for e in device_events
+                   if e.get('tid') == module_tracks[0] and e.get('ph') == 'X')
+  if not modules or (expected_calls is not None and len(modules) != expected_calls):
+    raise ValueError('Incomplete module population')
+  if any(a[0][1] > b[0][0] for a, b in zip(modules, modules[1:])):
+    raise ValueError('Overlapping module calls')
+  waits, scopes, counters = [], [], {}
+  counter_names = set()
+  selected = re.compile(counter_pattern, re.I) if counter_pattern else None
+  for e in device_events:
+    name, track = e.get('name', ''), tracks.get(e.get('tid'), '')
+    args = e.get('args', {})
+    if 'counter_value' in args:
+      key = (track, name, args.get('performance_counter_id'))
+      counter_names.add(key)
+      if not selected or not selected.search(name):
+        continue
+      counter = counters.setdefault(key, dict(name=name, track=track,
+          id=key[2], description=args.get('performance_counter_description'),
+          unit=args.get('unit'), sets=args.get('performance_counter_sets'),
+          scope='device capture', samples=[]))
+      counter['samples'].append([e.get('ts'), args['counter_value']])
+    elif e.get('ph') == 'X' and e.get('dur', 0) > 0:
+      if 'SyncWait' in name and 'Sync' in track:
+        waits.append(interval(e))
+      elif track == 'Framework Name Scope':
+        scopes.append((interval(e), name))
+  rows = []
+  for (left, right), module in modules:
+    visible = [(max(left, a), min(right, b)) for a, b in waits if a < right and b > left]
+    duration = right - left
+    by_name = {}
+    partial = set()
+    for (a, b), name in scopes:
+      if a < right and b > left:
+        if a < left or b > right:
+          partial.add(name)
+        by_name.setdefault(name, []).append((max(left, a), min(right, b)))
+    rows.append(dict(module=module, start_us=left, duration_us=duration,
+        sync_wait_coverage=union_length(visible)/duration if waits else None,
+        scope_union_us={k:union_length(v) for k,v in by_name.items()},
+        clipped_scopes=sorted(partial)))
+  return dict(calls=rows, counters=list(counters.values()), counter_timestamp_unit='us',
+              counter_series_available=len(counter_names), counter_filter=counter_pattern,
+              coverage='visible intervals only', expected_calls=expected_calls)
+
+
+def analyze_trace(path, expected_calls=None, counter_pattern=None):
+  data, _ = portable_profile.xspace_to_tool_data([str(path)], 'trace_viewer', {})
+  report = diagnose(json.loads(data), expected_calls, counter_pattern)
+  report['trace_sha256'] = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+  return report
+
+
+if __name__ == '__main__':
+  parser = argparse.ArgumentParser(description=__doc__)
+  parser.add_argument('xplane_path', type=Path)
+  parser.add_argument('--expected-calls', type=int)
+  parser.add_argument('--counter', help='Include matching raw counter series (regular expression)')
+  args = parser.parse_args()
   try:
-    tool_data_result, _ = raw_to_tool_data.xspace_to_tool_data(
-      [path], "trace_viewer", {}
-    )
-    trace_data = json.loads(tool_data_result)
-  except Exception as e:
-    print(f"Error loading trace from {path}: {e}", file=sys.stderr)
-    return None
-
-  events = trace_data.get("traceEvents", [])
-  pid = None
-  events_for_tpu_0 = []
-  jit_computation_events = []
-
-  for event in events:
-    if "args" in event and event["args"].get("name", None) == "/device:TPU:0":
-      pid = event.get("pid", -1)
-    if pid is not None and event.get("pid", -1) == pid:
-      events_for_tpu_0.append(event)
-      if "jit_computation" in event.get("name", ""):
-        jit_computation_events.append(event)
-
-  if len(jit_computation_events) < 2:
-    print(
-      f"Error: Found {len(jit_computation_events)} 'jit_computation' events on TPU:0 "
-      "(requires at least 2). Trace may be a single-step or short trace.",
-      file=sys.stderr,
-    )
-    return None
-
-  start_last = (
-    jit_computation_events[-2]["ts"] + jit_computation_events[-2]["dur"]
-  )
-  end_last = (
-    jit_computation_events[-1]["ts"] + jit_computation_events[-1]["dur"]
-  )
-
-  sync_wait_total = 0
-  for event in events_for_tpu_0:
-    if "dur" in event:
-      if event["ts"] >= start_last and (event["ts"] + event["dur"]) <= end_last:
-        if "SyncWait" in event.get("name", ""):
-          sync_wait_total += event["dur"]
-
-  total_computation_time = end_last - start_last
-  if total_computation_time > 0:
-    ratio = sync_wait_total / total_computation_time
-    print(
-      f"We see that kernel spends {ratio * 100:.4f}% waiting for"
-      f" synchronization and {(1 - ratio) * 100:.4f}% computing."
-    )
-    print(f"DMA_AND_MEMORY_TRANSFERS_RATIO: {ratio:.6f}")
-    print(f"COMPUTE_RATIO: {1 - ratio:.6f}")
-    return ratio
-  else:
-    print("Error: Total computation time is non-positive.", file=sys.stderr)
-    return None
-
-
-def main():
-  parser = argparse.ArgumentParser(
-    description=(
-      "Analyze a .xplane.pb trace and report the fraction of the last"
-      " computation's time spent in SyncWait vs. compute."
-    )
-  )
-  parser.add_argument(
-    "xplane_path",
-    help="Path to the .xplane.pb file to analyze.",
-  )
-
-  argv = sys.argv[1:]
-  if argv and argv[0] == "--":
-    argv = argv[1:]
-  args = parser.parse_args(argv)
-
-  res = analyze_trace(args.xplane_path)
-  if res is None:
-    sys.exit(1)
-
-
-if __name__ == "__main__":
-  main()
+    print(json.dumps(analyze_trace(args.xplane_path, args.expected_calls, args.counter)))
+  except (OSError, ValueError, KeyError, ImportError) as exc:
+    sys.exit(str(exc))

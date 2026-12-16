@@ -300,6 +300,20 @@ class Requests:
       if item.get('trace_tar_b64'):
         profile = Path(destination) / 'profile'
         extract(item['trace_tar_b64'], profile)
+        if summary is not None and item['action'] == 'profile':
+          sys.path.insert(0, str(ROOT / 'tools'))
+          from analyze_trace import analyze_trace
+          captures = sorted(profile.rglob('*.xplane.pb'))
+          diagnosis = {'candidate_sha256': summary['candidate_sha256'],
+                       'request_id': request_id, 'status': 'unavailable'}
+          try:
+            if len(captures) != 1:
+              raise ValueError(f'Expected one candidate profile, found {len(captures)}')
+            diagnosis.update(analyze_trace(captures[0], summary.get('expected_profile_calls')))
+            diagnosis['status'] = 'observed'
+          except (OSError, ValueError, KeyError, ImportError) as exc:
+            diagnosis['reason'] = str(exc)
+          save(Path(destination) / 'diagnosis.json', diagnosis)
         print('Profile Directory:', profile)
         for path in sorted(profile.rglob('*.xplane.pb')):
           print('Local XPlane Trace File:', path)

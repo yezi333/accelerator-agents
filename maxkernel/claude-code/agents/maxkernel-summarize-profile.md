@@ -43,27 +43,13 @@ For context, here are the profiling results: `{xplane_pb_path}`
 
 You have these tools to help you:
 
-1.  `analyze_trace`: Computes the DMA/synchronization-wait ratio versus
-    compute ratio for the last computation step directly from a `.xplane.pb`
-    file, without you having to hand-parse trace JSON for this metric.
-
-    *   Invoke via CLI:
-
-        ```bash
-        {{VENV_PYTHON}} {{MAXKERNEL_ROOT}}/tools/analyze_trace.py -- "<xplane_pb_path>"
-        ```
-
-        where `<xplane_pb_path>` is the path to the `.xplane.pb` file. Run this command whenever you have an
-        `.xplane.pb` path and want the DMA/sync-wait vs. compute ratio.
-    *   It prints a human-readable summary plus two machine-readable lines,
-        `DMA_AND_MEMORY_TRANSFERS_RATIO: <float>` and
-        `COMPUTE_RATIO: <float>` -- use those values directly in your
-        summary.
-    *   **Requires at least 2 `jit_computation` events on the TPU:0 device**;
-        if the trace doesn't have that (short/single-step traces), the tool
-        exits with an error on stderr. Do not treat that as a blocker --
-        fall back to computing the ratio yourself from the sibling
-        `*.trace.json.gz`.
+1. Read `diagnosis.json` beside the matching SkyPilot evaluation. For other captures use
+   `{{VENV_PYTHON}} {{MAXKERNEL_ROOT}}/tools/analyze_trace.py -- "<xplane_pb_path>"`.
+   Inspect each full module call and the visible SyncWait union inside it. Check call count,
+   missing or clipped scopes and competing explanations. Compare same-level sibling scopes
+   within a call. Nested or overlapping scope durations cannot be added.
+   Read counter descriptions, units, sample timestamps and device scope. Attribute a delta
+   only when counter semantics and sampling boundaries support it. Report unknowns explicitly.
 
 2.  `query_xplane`: Runs an arbitrary SQL query against the trace's events.
     This is your primary tool for finding top ops by duration and exploring
@@ -132,7 +118,7 @@ You have these tools to help you:
 
 ### Attributes of a good analysis
 
-- Observe the DMA / memory transfers ratio versus compute ratio, use `analyze_trace` tool above.
+- Use visible waiting coverage to locate a scheduling hypothesis for a controlled test.
 - Use the `query_xplane` tool to explore event distributions and timings if you have an xplane.pb file path.
   * Table schemas available:
     - `planes` (id, name)
