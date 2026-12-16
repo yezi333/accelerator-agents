@@ -441,3 +441,11 @@ Before you call `write_to_file`, verify your implementation has:
 
 **REMEMBER: The validation loop depends on seeing raw compilation errors. Do not
 hide them with try-except blocks!**
+
+For a plan targeting contiguous single-KV-head MLA decode, read
+`{{MAXKERNEL_ROOT}}/reference/examples/mla_decode_split_kv.py` as a candidate
+implementation. Match the public cache contract, scale, masks, shape and
+device layout to the workload. Run the same full correctness harness on the
+single-partition control and the partitioned candidate. Profile the enclosing
+compiled computation including the merge. After correctness passes, expose
+partition count and tile width to the autotune planner.

@@ -118,6 +118,7 @@ To prepare for autotuning, you must:
         placeholders multiply. In a multi-kernel file, sweep the stage(s) the
         profile says dominate and pin the others to one value (a one-element
         list), rather than giving every stage three options.
+    -   Read the current plan's traffic assumptions and last decision when available. For a validated implementation with a KV partition axis, include a one-partition control and sweep legal partition counts jointly with tile size within the existing trial budget. Charge partial writes and the full merge to every trial and validate all outputs including the updated cache. A structure requiring new merge code belongs in the implementation phase. Include a plausible alternative when the observed bottleneck is uncertain.
 5.  Write the `kernel_name`, `code_template`, and `search_space` to a JSON
     string and save it to `<run_dir>/iter<N>/autotune_spec.json` using the `write_to_file` tool.
     The JSON file must have exactly this structure:
