@@ -43,6 +43,8 @@ Do not rewrite that snapshot or submit a second profile job. If the profile
 stage failed, report the failure so the worker can use its existing repair gate.
 Do not select an older successful trace for a changed candidate.
 
+For a plan that explicitly requests a scheduling A/B, after canonical evaluation make an instrumented copy in a separate diagnostic directory. Place static `jax.named_scope` labels inside the Pallas kernel around existing loops and stages. Reuse visible `emit_pipeline` scope names. Use `deploy/skypilot/diagnostic_profile.py` per `docs/iteration-evidence.md` for both controls, keep all other options equal, and submit the generated scripts as separate profile-only actions. Record trace identities and the instrumented source. Use the original complete-module measurements for ranking.
+
 For other backends, to generate the profiling script, you must:
 
 1.  Read the optimized JAX/Pallas kernel script located at
