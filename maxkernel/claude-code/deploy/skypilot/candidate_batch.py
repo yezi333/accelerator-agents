@@ -29,6 +29,12 @@ def prepare_candidate(requests, candidate, timeout):
       'performance_baseline': 'pallaskernels' if baseline_files else 'provided_base',
       'baseline_sha256': baseline_identity(baseline_files) if baseline_files else None,
   }
+  evidence = None
+  if (requests.run / 'iteration_evidence_policy.json').exists():
+    sys.path.insert(0, str(ROOT / 'tools'))
+    from iteration_evidence import model
+    evidence = model(candidate.parent, candidate)
+    identity['roofline_sha256'] = evidence['plan_sha256']
   version = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:24]
   directory = candidate.parent / 'hardware_evaluations' / version
   for state_file in requests.root.glob('*/state.json'):
@@ -41,6 +47,9 @@ def prepare_candidate(requests, candidate, timeout):
     raise RuntimeError(f'Outstanding hardware request {state["request_id"]}; '
                        'reconcile it with --check_job before evaluating another version')
   directory.mkdir(parents=True, exist_ok=True)
+  if evidence is not None:
+    from iteration_evidence import write
+    write(directory / 'roofline.json', evidence)
   for name, data in [('candidate.py', source), ('test_kernel.py', test)]:
     path = directory / name
     if path.exists() and path.read_bytes() != data:
@@ -91,6 +100,7 @@ try:
         jax.block_until_ready(fn(*args))
 finally:
   jax.profiler.stop_trace()
+print(f'PROFILE_CALLS: {3 * len(compiled)}', flush=True)
 print('PROFILE: True', flush=True)
 '''
   (directory / 'compile.py').write_text(compile_code)
@@ -121,6 +131,10 @@ def evaluation_summary(directory, result):
   for item in result.get('results', []):
     stage = {key: item.get(key) for key in ('action', 'exit_code', 'output', 'error')}
     summary['stages'].append(stage)
+    if item['action'] == 'profile':
+      calls = re.search(r'^PROFILE_CALLS: ([1-9][0-9]*)$', item.get('output', ''), re.M)
+      if calls:
+        summary['expected_profile_calls'] = int(calls[1])
     if item['action'] == 'correctness_test' and item['exit_code'] == 0:
       output = item.get('output', '')
       if re.search(r'^CORRECTNESS: True\s*$', output, re.M):

@@ -71,6 +71,8 @@ def main():
       return code
     save(run / 'tpu_config.json', {'mode': 'skypilot', 'tpu_version': 'TPU v6e',
                                   'tpu_spec_verified': False})
+  if not args.resume:
+    save(run / 'iteration_evidence_policy.json', {'version': 1})
   if args.prepare_only:
     print('Local agent prepared; no model API call and no TPU allocation.')
     return 0

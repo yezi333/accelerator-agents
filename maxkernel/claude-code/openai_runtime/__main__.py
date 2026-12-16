@@ -91,6 +91,16 @@ def inspect_result(run_dir):
     and math.isfinite(h["optimized_time_ms"])
     and h["optimized_time_ms"] > 0
   ]
+  if completed and (run_dir / 'iteration_evidence_policy.json').exists():
+    for row in history:
+      iteration_dir = run_dir / f"iter{row['iteration']}"
+      decision = json.loads((iteration_dir / 'decision.json').read_text())
+      if decision.get('iteration') != iteration_dir.name:
+        raise ValueError('Iteration decision mismatch')
+      if row in valid and (decision.get('request_id') != row.get('evaluation_request_id')
+                           or decision.get('timing') is None
+                           or decision.get('model', {}).get('candidate_sha256') != row.get('candidate_sha256')):
+        raise ValueError('Ranked candidate requires matching evaluated decision')
   if valid:
     best = min(valid, key=lambda h: h["optimized_time_ms"])
     expected = Path(best["optimized_kernel"]).resolve()

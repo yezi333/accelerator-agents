@@ -946,7 +946,7 @@ commands in Phases 2, 3 and 5. Preserve their validation and repair gates.
    A changed winner must not inherit its predecessor's correctness or trace.
 6. Phase 5's profile-generation specialist verifies the evaluator's canonical
    script and trace; the profile summarizer analyzes that exact version's trace.
-   Do not submit a separate normal profile job. A failed profile may use the
+   Submit optional profile-only diagnostic copies when the current plan specifies a matched A/B; store these separately from canonical evaluations. Do not submit a duplicate canonical profile job. A failed profile may use the
    existing profile repair path after verifying the same candidate passed
    correctness; keep evidence tied to its hash. Do not repeat failed requests
    merely by changing their label or timeout.
@@ -1054,6 +1054,8 @@ For other TPU backends, use the original separate-stage commands below.
 
 1.  Re-read `<run_dir>/state.json`.
 2.  Set `iteration` to `n`.
+For runs with `iteration_evidence_policy.json`, read the final version's `diagnosis.json` and compare the trace with the prediction in the evaluated `roofline.json`. Record `iter<n>/verdict.json` following `{{MAXKERNEL_ROOT}}/docs/iteration-evidence.md`, then run `{{VENV_PYTHON}} {{MAXKERNEL_ROOT}}/tools/iteration_evidence.py <run_dir>/iter<n>` before advancing state. On incomplete evaluations record the failed stage and an inconclusive verdict. Add the resulting decision path to the history row. The next planner consumes this decision. Before post-autotune evaluation, refresh the traffic assumptions for the selected configuration.
+
 3.  **Append the iteration record to `state.history`.** Write every field below,
     using **ABSOLUTE PATHS** for the four file entries and **JSON numbers** (not
     strings) for the three timings:

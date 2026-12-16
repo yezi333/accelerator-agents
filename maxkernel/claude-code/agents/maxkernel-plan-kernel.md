@@ -206,15 +206,8 @@ Identify whether you are creating a **NEW plan** (Iteration 1) or performing a *
       - Identify the root architectural cause for any shortfall (e.g. unexpected memory transfer overhead, unhidden systolic array draining latency, or register spills) to directly drive the revised plan.
 3.  **Profile Summary Analysis & Bottleneck Diagnosis:**
     When `<run_dir>/iter<N-1>/profile_summary.md` is available, you MUST analyze it following the guide below to classify the performance bottleneck and consult the appropriate optimization guide:
-    *   **Case A: Memory-Bound (High SyncWait / DMA Dominance)**
-        *   *Where to look*: In Xprof/Perfetto timeline / `profile_summary.md`, inspect `Tensor Core Sync Flag` track, `DMA_AND_MEMORY_TRANSFERS_RATIO`, and `COMPUTE_RATIO`.
-        *   *What to look for*: **`SyncWait`** blocks.
-        *   *Interpretation*: `SyncWait` blocks spanning a major portion (e.g. $>50\%$) of the timeline, or high DMA transfer ratio compared to compute ratio. Vector/matrix cores are idling while waiting for HBM-to-VMEM DMA copies to finish.
-        *   *Diagnosis*: The kernel is **memory-bound**.
-        *   *Check first*: whether it moves more bytes than it needs (Section 1.D of the the memory optimization guide). Wasted traffic is a layout problem, and pipelining cannot recover it.
-        *   *Reference Guide*: Read and apply techniques from memory optimization guide `{{MAXKERNEL_ROOT}}/reference/tpu_memory_overlapping.md`.
-        *   *Secondary Reference*: If graph-level communication overlapping or scheduling weights are relevant, also consult `{{MAXKERNEL_ROOT}}/reference/pallas_xla_interaction.md` for `pl.CostEstimate` and async HLO-level execution.
-
+    *   **Case A: Synchronization or suspected memory pressure**
+        Inspect the per-call visible SyncWait union and compare matched scope windows across candidates. Use the current traffic estimate, kernel-aligned counters when available, or a controlled transfer probe to distinguish HBM throughput from startup, dependencies and queue stalls. Record competing explanations when evidence is incomplete.
     *   **Case B: Compute-Bound / Low Compute Occupancy (MXU Idle / ALU-Bound)**
         *   *Where to look*: `profile_summary.md`, inspect `vmatmul` track under `mxu/xlu/eup 12`, overall MXU percentage, and VALU metrics.
         *   *What to look for*:
@@ -436,7 +429,7 @@ should be structured as a markdown document with the following sections:
     -   Actual measured speedup / latency from previous profile summary (`<run_dir>/iter<N-1>/profile_summary.md` and `state.json`).
     -   Performance delta analysis explaining why the target was or was not reached.
 -   **Profile Trace Diagnosis & Bottleneck Classification**:
-    -   Summary of metrics from previous iteration (e.g. `DMA_AND_MEMORY_TRANSFERS_RATIO`, `COMPUTE_RATIO`, MXU occupancy, register pressure, step time).
+    -   Summary of metrics from previous iteration (e.g. `sync_wait_coverage`, MXU occupancy, register pressure, step time).
     -   Bottleneck category (Memory-Bound, Compute-Bound / Low MXU Occupancy, or Register Spills / Physical Layout).
     -   Reference guide consulted (`reference/tpu_memory_overlapping.md`, `reference/tpu_mxu_and_register_optimization.md`, and/or `reference/pallas_xla_interaction.md`).
 -   Identified performance bottlenecks or issues from previous execution/profiling
@@ -637,8 +630,8 @@ Profile Trace Diagnosis & Bottleneck Classification (for revisions):
   - Expected target in iter1: 2-5x speedup over baseline (target latency: ~0.5ms - 1.1ms).
   - Actual measured in iter1: 1.35x speedup (measured latency: 1.65ms vs baseline 2.23ms).
   - Performance delta: Target not reached; kernel achieved modest speedup but remained bottlenecked by high memory transfer overhead (SyncWait ~65%).
-- Profile metrics: DMA_AND_MEMORY_TRANSFERS_RATIO = 0.68, COMPUTE_RATIO = 0.32, SyncWait spans ~65% of timeline.
-- Diagnosis: Kernel is memory-bound due to TPU cores idling on HBM-to-VMEM transfers.
+- Profile metrics: visible SyncWait spans 65% of one complete module window; the reason for those waits requires a controlled comparison.
+- Diagnosis: Test whether reducing repeated HBM reads changes the observed waits and latency.
 - Reference guide consulted: {{MAXKERNEL_ROOT}}/reference/tpu_memory_overlapping.md
 
 Performance bottlenecks:
@@ -689,3 +682,9 @@ We will implement a blocked matrix multiplication kernel using Pallas with the f
 ```
 
 Remember: Focus on creating a clear, actionable plan.
+
+## Evidence for the next iteration
+
+For runs with `<run_dir>/iteration_evidence_policy.json`, write `iter<N>/roofline.json` before implementation. Follow `{{MAXKERNEL_ROOT}}/docs/iteration-evidence.md`. On revisions read the preceding decision, its verdict, measurements and next action. Identify which evidence caused you to retain or replace the hypothesis. Compare the same workload, device, baseline and timing protocol. When the optimization base is older, also read its model and profile. Recalculate bytes when tile, KV partitions or residency change. Mark missing inputs as null. Keep a mechanism verdict distinct from an improvement in latency.
+
+For decode with limited batch parallelism, consider split-KV as a structural candidate. Account for partial-output and merge traffic and launch overhead. Specify local maxima, exponential sums and weighted output merge, mask/empty-shard handling and full cache semantics. The implementer must produce a correct multi-partition implementation before its partition count enters a sweep.
